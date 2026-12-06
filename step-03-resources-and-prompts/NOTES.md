@@ -109,25 +109,39 @@ So in step 10, "summarize my notes" becomes a skill the model loads when a manag
   - `prompts/list` shows `summarize_notes` with an optional `account` argument.
   - `prompts/get` builds the message.
 - **Locally, the two `curl` commands show** the acknowledgement and then `notifications/resources/list_changed` as soon as a note is created.
-- **In claude.ai / Claude Desktop:** _(fill in: where the note resources and the prompt appear, attaching a note, and running `summarize_notes`)_
-- **In ChatGPT:** _(fill in: whether ChatGPT shows resources and prompts at all today; if not, say so and use the MCP Inspector screenshot instead)_
+- **In claude.ai / Claude Desktop:**
+  - Claude saved all three test notes with `create_note`, shown as "Create an account note". A `list_notes` call on the live server afterwards returned exactly those three notes.
+  - **The prompt appears.** It's under **+** → **Plugins** as "Summarize my account notes" (the prompt's `title`). Picking it with `account` left empty added the prompt text to the message as an attached card. Claude then used the server's tools and returned a summary of all three notes, grouped by account, with follow-ups and their dates, and "Nothing looks overdue". That's exactly the shape the prompt asks for. (`claude.png`)
+  - **The note resources don't appear.** Under **+** → **Plugins** → **Connectors**, the server shows only an on/off switch and **Tool access**, with no list of notes to attach. Typing `@` in the message box lists only artifacts. So this version of claude.ai shows prompts but doesn't let a user attach MCP resources. (`claude-menu.png`)
+  - When I asked about "the note I attached" without attaching one, Claude said it couldn't see an attachment and answered correctly from the saved notes instead.
+  - The server side of resources works: the Inspector check above lists and reads `note://{id}` on the live URL.
+- **In ChatGPT:**
+  - ChatGPT showed "Note saved", "Follow-up saved" and "Meeting note saved" badges, but none of those notes reached the server: the live `list_notes` shows only the three notes Claude created. Like the reminders in step 2, ChatGPT seems to have used its own feature rather than the server's `create_note`.
+  - For "Using the note I attached…", it answered from the chat itself, with no tool call.
+  - `@learn-mcp-step-03 What notes do I have?` returned "no saved notes", even though the server held three. The connector's URL is correct (`https://learn-mcp-step-03.usama-tts.workers.dev/mcp`), so either the call failed or ChatGPT answered without calling the tool. The screenshot doesn't show which. Either way, ChatGPT's answer didn't match the server.
+  - ChatGPT showed no note resources and no `summarize_notes` prompt.
 
-Screenshots: `claude.png` and `chatgpt.png`.
+Screenshots: `claude.png` (`summarize_notes` run in Claude), `claude-menu.png` (where the prompt appears, and no resources) and `chatgpt.png`.
 
 ## Practice questions
 
-Practice: 1 ?, 2 ?, 3 ?, 4 ?, 5 ?, 6 ?, 7 ?, 8 ?, 9 ?, 10 ?
+Practice: 1 D, 2 A, 3 B, 4 C, 5 D, 6 A, 7 B, 8 C, 9 D, 10 B
 
 ## Reflection
 
 What I learned:
 
-* _(in your own words)_
+* Previously, I thought resources and prompts were similar to tools. Now I understand that resources provide data, prompts provide reusable templates, and tools perform actions.
+* The app or user chooses resources and prompts, while the model decides when to call tools.
+* The same note can exist as both a tool result and a resource so it can be accessed through different workflows.
 
 What was hard and how I got past it:
 
-* _(in your own words)_
+* Understanding list-changed notifications and why notifications only reach clients connected to the same Worker instance.
+* I worked through this by reviewing the examples, testing with MCP Inspector and reading the lesson.
 
 What I will learn next on my own:
 
-* _(in your own words)_
+* How to build account-specific resources using `account-notes://{account}`.
+* How MCP skills work and how they can replace reusable prompts.
+* How Durable Objects can help send notifications across multiple Worker instances.
