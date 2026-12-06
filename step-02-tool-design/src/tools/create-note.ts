@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { NoteAccount, NoteKind, NoteText, createNote } from "../notes/store";
+import { Note, NoteAccount, NoteKind, NoteText, createNote } from "../notes/store";
 
 const CreateNoteInput = z.object({
   account: NoteAccount,
@@ -18,6 +18,16 @@ export function registerCreateNote(server: McpServer): void {
         '("Called Ali at Karachi Foods, he wants a price list on Friday"). Returns the new note\'s ID. ' +
         "Each call saves one separate note. To read notes that already exist, use list_notes or get_note.",
       inputSchema: CreateNoteInput,
+      // Returns the saved note, including the new ID the model needs for any follow-up call.
+      outputSchema: Note,
+      // Writes to KV, but only adds a new note: it never changes or removes an existing one.
+      // Not idempotent: calling it twice saves two notes.
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
     },
     async ({ account, kind, text }) => {
       const note = await createNote({ account, kind, text });
@@ -25,6 +35,7 @@ export function registerCreateNote(server: McpServer): void {
         content: [
           { type: "text", text: `Saved a ${note.kind} note for ${note.account}. Note ID: ${note.id}` },
         ],
+        structuredContent: note,
       };
     },
   );

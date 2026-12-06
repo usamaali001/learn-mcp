@@ -65,11 +65,34 @@ async function callTool(id: number, name: string, args: Record<string, unknown>)
   return readJsonRpc(response);
 }
 
-// create_note's text ends with "Note ID: <uuid>".
+// create_note returns the saved note as structured content, so tests read the ID from there,
+// not from the human-readable text.
 function noteIdFrom(reply: ToolCallReply): string {
-  const match = reply.result.content[0].text.match(/Note ID: ([0-9a-f-]{36})/);
-  if (!match) throw new Error(`No note ID in: ${reply.result.content[0].text}`);
-  return match[1];
+  const note = reply.result.structuredContent as { id?: unknown } | undefined;
+  if (typeof note?.id !== "string") throw new Error(`No note ID in: ${JSON.stringify(reply.result)}`);
+  return note.id;
+}
+
+// Sends one tools/list through the real Worker's fetch handler.
+async function listTools(): Promise<{ name: string; annotations?: Record<string, boolean> }[]> {
+  const response = await exports.default.fetch(
+    new Request("http://localhost/mcp", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        Host: "localhost",
+        "MCP-Protocol-Version": PROTOCOL_VERSION,
+        "Mcp-Method": "tools/list",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: envelope() } }),
+    }),
+  );
+  expect(response.status).toBe(200);
+  const reply = (await readJsonRpc(response)) as unknown as {
+    result: { tools: { name: string; annotations?: Record<string, boolean> }[] };
+  };
+  return reply.result.tools;
 }
 
 describe("stateless server", () => {
@@ -100,7 +123,7 @@ describe("stateless server", () => {
     const read = await Promise.all(created.map((reply, i) => callTool(100 + i, "get_note", { id: noteIdFrom(reply) })));
     read.forEach((reply, i) => {
       expect(reply.result.isError).toBeFalsy();
-      expect(reply.result.content[0].text).toContain(`Called ${accounts[i]}`);
+      expect(reply.result.structuredContent).toMatchObject({ account: accounts[i], text: `Called ${accounts[i]}` });
     });
     // The first request in a fresh isolate also loads the SDK, which can take a few seconds.
   }, 20_000);
@@ -115,18 +138,37 @@ describe("notes tools", () => {
     });
     const id = noteIdFrom(created);
 
+    // Every successful result carries structured content (for code) and a short text (for people).
+    expect(created.result.structuredContent).toMatchObject({ id, account: "Karachi Foods", kind: "follow_up" });
+    expect(created.result.content[0].text).toContain(id);
+
     const listed = await callTool(2, "list_notes", {});
+    // The newest note comes first, even with the 20 notes from the test above already in KV.
+    const page = listed.result.structuredContent as { notes: { id: string }[] };
+    expect(page.notes[0].id).toBe(id);
     expect(listed.result.content[0].text).toContain(id);
 
     const read = await callTool(3, "get_note", { id });
-    expect(read.result.content[0].text).toContain("price list on Friday");
+    expect(read.result.structuredContent).toMatchObject({
+      id,
+      text: "Called Ali at Karachi Foods, he wants a price list on Friday.",
+    });
 
     const deleted = await callTool(4, "delete_note", { id });
     expect(deleted.result.isError).toBeFalsy();
+    expect(deleted.result.structuredContent).toMatchObject({ deleted: { id } });
 
     // Once deleted, the note is gone, and reading it again is a tool error, not a crash.
     const again = await callTool(5, "get_note", { id });
     expect(again.result.isError).toBe(true);
+  }, 20_000);
+
+  it("marks the read tools read-only and delete_note destructive", async () => {
+    const tools = Object.fromEntries((await listTools()).map((t) => [t.name, t.annotations]));
+    expect(tools.list_notes).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+    expect(tools.get_note).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+    expect(tools.create_note).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    expect(tools.delete_note).toMatchObject({ readOnlyHint: false, destructiveHint: true });
   }, 20_000);
 
   it("rejects a note with empty text before touching KV", async () => {

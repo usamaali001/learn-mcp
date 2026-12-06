@@ -16,7 +16,19 @@ import { z } from "zod";
 export const NOTE_KINDS = ["call", "meeting", "email", "follow_up", "other"] as const;
 
 // Shared field rules, reused by the tool input schemas so the limits are stated once.
-export const NoteId = z.uuid().describe("The note's ID, as returned by create_note or list_notes.");
+export const NoteId = z
+  .string()
+  .regex(/^\d{13}-[0-9a-f]{8}$/, 'A note ID looks like "8233076421857-4f9c2a1b". Get it from list_notes.')
+  .describe('The note\'s ID, as returned by create_note or list_notes, for example "8233076421857-4f9c2a1b".');
+
+// KV lists keys in name order. Building the ID from a countdown of milliseconds makes newer notes
+// sort first, so list_notes pages run newest to oldest across ALL pages, not just within one.
+// The random part keeps two notes saved in the same millisecond apart.
+const NEWEST_FIRST_BASE = 9_999_999_999_999; // the largest 13-digit number (year 2286 in ms)
+function newNoteId(now: number): string {
+  const countdown = String(NEWEST_FIRST_BASE - now).padStart(13, "0");
+  return `${countdown}-${crypto.randomUUID().slice(0, 8)}`;
+}
 export const NoteAccount = z
   .string()
   .trim()
@@ -47,14 +59,18 @@ export type Note = z.infer<typeof Note>;
 // with one list() call instead of one get() per note. KV allows up to 1,024 bytes of metadata.
 const PREVIEW_LENGTH = 80;
 const NoteMetadata = z.object({
-  account: z.string(),
-  kind: z.enum(NOTE_KINDS),
-  preview: z.string(),
-  createdAt: z.string(),
+  account: z.string().describe("The customer account the note is about."),
+  kind: z.enum(NOTE_KINDS).describe("What happened: call, meeting, email, follow_up or other."),
+  preview: z.string().describe("The first 80 characters of the note's text."),
+  createdAt: z.string().describe("When the note was created, in ISO 8601 (UTC)."),
 });
 type NoteMetadata = z.infer<typeof NoteMetadata>;
 
-export type NoteSummary = NoteMetadata & { id: string };
+// One line of list_notes: the metadata plus the note's ID. Also list_notes' output schema.
+export const NoteSummary = NoteMetadata.extend({
+  id: z.string().describe("The note's ID. Pass it to get_note or delete_note."),
+});
+export type NoteSummary = z.infer<typeof NoteSummary>;
 
 const KEY_PREFIX = "note:";
 const keyFor = (id: string): string => `${KEY_PREFIX}${id}`;
@@ -64,12 +80,13 @@ function previewOf(text: string): string {
 }
 
 export async function createNote(input: Pick<Note, "account" | "kind" | "text">): Promise<Note> {
+  const now = Date.now();
   const note: Note = {
-    id: crypto.randomUUID(),
+    id: newNoteId(now),
     account: input.account,
     kind: input.kind,
     text: input.text,
-    createdAt: new Date().toISOString(),
+    createdAt: new Date(now).toISOString(),
   };
   const metadata: NoteMetadata = {
     account: note.account,
@@ -94,12 +111,11 @@ export async function listNotes(
 ): Promise<{ notes: NoteSummary[]; nextCursor?: string }> {
   const page = await env.NOTES.list<NoteMetadata>({ prefix: KEY_PREFIX, limit, cursor });
 
+  // Already newest first: the IDs are built to sort that way (see newNoteId).
   const notes: NoteSummary[] = page.keys.map((key) => ({
     id: key.name.slice(KEY_PREFIX.length),
     ...NoteMetadata.parse(key.metadata),
   }));
-  // KV lists keys in name order, and the names are random IDs, so sort each page by date.
-  notes.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   return page.list_complete ? { notes } : { notes, nextCursor: page.cursor };
 }

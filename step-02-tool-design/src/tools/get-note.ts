@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { NoteId, getNote } from "../notes/store";
+import { Note, NoteId, getNote } from "../notes/store";
 
 const GetNoteInput = z.object({
   id: NoteId,
@@ -16,6 +16,15 @@ export function registerGetNote(server: McpServer): void {
         "Use it when the user wants the whole of a note that list_notes showed only the start of. " +
         "If you don't have the ID, find the note with list_notes first.",
       inputSchema: GetNoteInput,
+      // The stored note's own schema is the output schema, so the shape is defined once.
+      outputSchema: Note,
+      // Only reads KV.
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
     },
     async ({ id }) => {
       const note = await getNote(id);
@@ -24,12 +33,14 @@ export function registerGetNote(server: McpServer): void {
         return { isError: true, content: [{ type: "text", text: `No note found with ID ${id}.` }] };
       }
       return {
+        // The note's text stays in the summary: a note is short, and some hosts show the model only text.
         content: [
           {
             type: "text",
             text: `${note.kind} note for ${note.account}, created ${note.createdAt} (ID ${note.id}):\n${note.text}`,
           },
         ],
+        structuredContent: note,
       };
     },
   );
