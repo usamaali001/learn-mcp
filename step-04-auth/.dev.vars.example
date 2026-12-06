@@ -1,0 +1,5 @@
+# Copy this file to .dev.vars for `npm run dev` and `npm test`. Never commit .dev.vars.
+# Local origin: tokens are issued by http://localhost:8787/api/auth, for http://localhost:8787/mcp.
+BETTER_AUTH_URL=http://localhost:8787
+# Generate your own with: openssl rand -base64 32
+BETTER_AUTH_SECRET=replace-with-a-long-random-secret

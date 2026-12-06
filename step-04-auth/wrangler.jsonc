@@ -1,0 +1,38 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Each step deploys as its own Worker, so earlier steps stay live while they are graded.
+  "name": "learn-mcp-step-04",
+  "main": "src/index.ts",
+  // Today's date in UTC. No nodejs_compat flag: Node.js compatibility is on by default from 2026-08-04.
+  "compatibility_date": "2026-12-06",
+  // The notes live in Workers KV, which every copy of the Worker can read, never in the Worker's memory.
+  // Created with: npx wrangler kv namespace create learn-mcp-step-04-notes
+  // The id is not a secret: it only works with this account's API token. `wrangler dev` and the tests
+  // use a local simulation of KV, so they never touch the real namespace.
+  "kv_namespaces": [
+    {
+      "binding": "NOTES",
+      "id": "f7126c129d1f4a8ca47b9a011d66c507"
+    }
+  ],
+  // Sign-in data only: users, sessions, companies (organizations), members and roles, OAuth clients,
+  // consents and the JWT signing keys. Business data never goes here.
+  // Created with: npx wrangler d1 create learn-mcp-step-04-auth
+  // The tables come from Better Auth's CLI (migrations/0001_better_auth.sql), applied with:
+  //   npx wrangler d1 migrations apply learn-mcp-step-04-auth --local    (for npm run dev)
+  //   npx wrangler d1 migrations apply learn-mcp-step-04-auth --remote   (for the deployed Worker)
+  "d1_databases": [
+    {
+      "binding": "AUTH_DB",
+      "database_name": "learn-mcp-step-04-auth",
+      "database_id": "c8487011-b098-49f4-982f-0f2045669f4c",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // The deployed Worker's public origin. Tokens are issued by <this>/api/auth, for <this>/mcp.
+  // For `npm run dev`, .dev.vars overrides it with http://localhost:8787.
+  // BETTER_AUTH_SECRET is NOT here: it is a secret (`wrangler secret put BETTER_AUTH_SECRET`).
+  "vars": {
+    "BETTER_AUTH_URL": "https://learn-mcp-step-04.usama-tts.workers.dev"
+  }
+}
