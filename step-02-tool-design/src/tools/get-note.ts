@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { Note, NoteId, getNote } from "../notes/store";
+import { noteNotFound, storeFailure } from "./errors";
 
 const GetNoteInput = z.object({
   id: NoteId,
@@ -27,11 +28,13 @@ export function registerGetNote(server: McpServer): void {
       },
     },
     async ({ id }) => {
-      const note = await getNote(id);
-      if (note === null) {
-        // A basic not-found result for now; instruction 5 makes the errors more useful.
-        return { isError: true, content: [{ type: "text", text: `No note found with ID ${id}.` }] };
+      let note: Note | null;
+      try {
+        note = await getNote(id);
+      } catch (error) {
+        return storeFailure("get_note", error, "Try the same call again in a moment.");
       }
+      if (note === null) return noteNotFound(id);
       return {
         // The note's text stays in the summary: a note is short, and some hosts show the model only text.
         content: [

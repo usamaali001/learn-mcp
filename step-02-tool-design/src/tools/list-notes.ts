@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { NoteSummary, listNotes } from "../notes/store";
+import { invalidCursor, storeFailure } from "./errors";
 
 const ListNotesInput = z.object({
   limit: z
@@ -46,7 +47,18 @@ export function registerListNotes(server: McpServer): void {
       },
     },
     async ({ limit, cursor }) => {
-      const output = await listNotes(limit, cursor);
+      let output: Awaited<ReturnType<typeof listNotes>>;
+      try {
+        output = await listNotes(limit, cursor);
+      } catch (error) {
+        // KV rejects a cursor it did not issue or one that has expired. Starting again from the first
+        // page is the fix for that, and it is also a safe next step after any other list failure.
+        if (cursor !== undefined) {
+          console.error("[list_notes] list failed with a cursor", error);
+          return invalidCursor();
+        }
+        return storeFailure("list_notes", error, "Try the same call again in a moment.");
+      }
       const { notes, nextCursor } = output;
 
       // The text is a short, readable version of the same page for the user and for hosts

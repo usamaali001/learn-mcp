@@ -1,4 +1,4 @@
-import { exports } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { createServer } from "../src/server";
 
@@ -174,5 +174,49 @@ describe("notes tools", () => {
   it("rejects a note with empty text before touching KV", async () => {
     const reply = await callTool(1, "create_note", { account: "Karachi Foods", text: "   " });
     expect(reply.result.isError).toBe(true);
+  }, 20_000);
+});
+
+describe("errors the model can act on", () => {
+  // A well-formed ID that no note has.
+  const MISSING_ID = "8000000000000-0badc0de";
+
+  it("tells the model how to recover when a note does not exist", async () => {
+    for (const tool of ["get_note", "delete_note"]) {
+      const reply = await callTool(1, tool, { id: MISSING_ID });
+      expect(reply.result.isError).toBe(true);
+      expect(reply.result.content[0].text).toContain(`No note has the ID ${MISSING_ID}`);
+      expect(reply.result.content[0].text).toContain("list_notes");
+    }
+  }, 20_000);
+
+  it("explains a malformed ID", async () => {
+    const reply = await callTool(1, "get_note", { id: "note-1" });
+    expect(reply.result.isError).toBe(true);
+    expect(reply.result.content[0].text).toContain("A note ID looks like");
+  }, 20_000);
+
+  it("lists the allowed kinds when the kind is wrong", async () => {
+    const reply = await callTool(1, "create_note", { account: "Karachi Foods", kind: "lunch", text: "Met Ali." });
+    expect(reply.result.isError).toBe(true);
+    expect(reply.result.content[0].text).toContain('Use "other" if none fits');
+  }, 20_000);
+
+  // Real KV rejects a cursor it did not issue, and list_notes then answers with the "start again without a
+  // cursor" message. The local KV simulation accepts any cursor, so here we can only check the call never
+  // crashes. Check the real message against the deployed Worker with the MCP Inspector.
+  it("never crashes on a cursor KV did not issue", async () => {
+    const reply = await callTool(1, "list_notes", { cursor: "not-a-real-cursor" });
+    expect(reply.result).toBeDefined();
+    if (reply.result.isError) expect(reply.result.content[0].text).toContain("without a cursor");
+  }, 20_000);
+
+  it("returns a tool error, not a crash, when a stored note is in the wrong shape", async () => {
+    // Write a broken value straight into KV, as a bug or a manual edit might.
+    const id = "8000000000000-0000beef";
+    await env.NOTES.put(`note:${id}`, JSON.stringify({ hello: "world" }));
+    const reply = await callTool(1, "get_note", { id });
+    expect(reply.result.isError).toBe(true);
+    expect(reply.result.content[0].text).toContain("not a mistake in your request");
   }, 20_000);
 });

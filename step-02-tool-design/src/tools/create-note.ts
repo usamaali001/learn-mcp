@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { Note, NoteAccount, NoteKind, NoteText, createNote } from "../notes/store";
+import { storeFailure } from "./errors";
 
 const CreateNoteInput = z.object({
   account: NoteAccount,
@@ -30,7 +31,17 @@ export function registerCreateNote(server: McpServer): void {
       },
     },
     async ({ account, kind, text }) => {
-      const note = await createNote({ account, kind, text });
+      let note: Note;
+      try {
+        note = await createNote({ account, kind, text });
+      } catch (error) {
+        // create_note is not idempotent, so a blind retry could save the note twice.
+        return storeFailure(
+          "create_note",
+          error,
+          "The note may or may not have been saved: call list_notes to check before trying again, so it is not saved twice.",
+        );
+      }
       return {
         content: [
           { type: "text", text: `Saved a ${note.kind} note for ${note.account}. Note ID: ${note.id}` },

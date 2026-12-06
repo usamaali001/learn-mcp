@@ -16,6 +16,8 @@ import { z } from "zod";
 export const NOTE_KINDS = ["call", "meeting", "email", "follow_up", "other"] as const;
 
 // Shared field rules, reused by the tool input schemas so the limits are stated once.
+// Each rule carries its own message: when a call breaks a rule, the SDK returns that message to the
+// model as a tool error (isError: true), so the message should say how to fix the call.
 export const NoteId = z
   .string()
   .regex(/^\d{13}-[0-9a-f]{8}$/, 'A note ID looks like "8233076421857-4f9c2a1b". Get it from list_notes.')
@@ -29,20 +31,23 @@ function newNoteId(now: number): string {
   const countdown = String(NEWEST_FIRST_BASE - now).padStart(13, "0");
   return `${countdown}-${crypto.randomUUID().slice(0, 8)}`;
 }
+
 export const NoteAccount = z
   .string()
   .trim()
-  .min(1)
-  .max(100)
+  .min(1, 'Give the customer account the note is about, for example "Karachi Foods".')
+  .max(100, "The account name is limited to 100 characters. Use the company's usual short name.")
   .describe('The customer account the note is about, for example "Karachi Foods".');
 export const NoteKind = z
-  .enum(NOTE_KINDS)
+  .enum(NOTE_KINDS, {
+    error: 'The kind must be one of "call", "meeting", "email", "follow_up" or "other". Use "other" if none fits.',
+  })
   .describe('What happened: "call", "meeting", "email", "follow_up" (something to do later) or "other".');
 export const NoteText = z
   .string()
   .trim()
-  .min(1)
-  .max(2000)
+  .min(1, "The note text is empty. Give the note itself, in plain words.")
+  .max(2000, "The note text is limited to 2,000 characters. Shorten it, or split it into two notes.")
   .describe("The note itself, in plain words. At most 2,000 characters.");
 
 // One stored note. Values read back from KV are checked against this, not trusted blindly.

@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { Note, NoteId, deleteNote } from "../notes/store";
+import { noteNotFound, storeFailure } from "./errors";
 
 const DeleteNoteInput = z.object({
   id: NoteId,
@@ -31,11 +32,17 @@ export function registerDeleteNote(server: McpServer): void {
       },
     },
     async ({ id }) => {
-      const note = await deleteNote(id);
-      if (note === null) {
-        // A basic not-found result for now; instruction 5 makes the errors more useful.
-        return { isError: true, content: [{ type: "text", text: `No note found with ID ${id}.` }] };
+      let note: Note | null;
+      try {
+        note = await deleteNote(id);
+      } catch (error) {
+        return storeFailure(
+          "delete_note",
+          error,
+          "Call get_note with the same ID to see whether the note still exists before trying again.",
+        );
       }
+      if (note === null) return noteNotFound(id);
       return {
         content: [{ type: "text", text: `Deleted the ${note.kind} note for ${note.account} (ID ${note.id}).` }],
         structuredContent: { deleted: note },
