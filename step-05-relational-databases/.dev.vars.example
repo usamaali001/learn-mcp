@@ -1,0 +1,9 @@
+# Copy this file to .dev.vars for `npm run dev` and `npm run db:migrate`. Never commit .dev.vars.
+# (The tests set their own values in vitest.config.ts.)
+# Local origin: tokens are issued by http://localhost:8787/api/auth, for http://localhost:8787/mcp.
+BETTER_AUTH_URL=http://localhost:8787
+# Generate your own with: openssl rand -base64 32
+BETTER_AUTH_SECRET=replace-with-a-long-random-secret
+# Your step-05-dev branch's POOLED connection string, from the Neon console (Connect, "Connection
+# pooling" on). It holds the database password: never commit it, never paste it into a chat.
+DATABASE_URL=postgresql://REPLACE_ME

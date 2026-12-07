@@ -1,0 +1,17 @@
+{
+  // TypeScript only type-checks this project (noEmit). Wrangler bundles the code with esbuild.
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    // Worker runtime types come from `wrangler types`; Node types cover Node.js APIs the runtime provides.
+    // The Vitest plugin's types describe the cloudflare:test module the tests can use.
+    "types": ["./worker-configuration.d.ts", "node", "@cloudflare/vitest-plugin/types"]
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts", "vitest.config.ts", "auth.config.ts"]
+}
