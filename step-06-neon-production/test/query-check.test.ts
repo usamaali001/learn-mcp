@@ -1,0 +1,130 @@
+import { env } from "cloudflare:workers";
+import { Client, type QueryResultRow, types as pgTypes } from "pg";
+import { beforeAll, describe, expect, it } from "vitest";
+import type { Db } from "../src/db/client";
+import { answerQuestion } from "../src/tools/answer-business-question";
+import { QUESTION_NAMES } from "../src/tools/business-questions";
+import { COMPARISON_LIST, compareDesigns } from "../src/tools/compare-designs";
+import { OrderRejected, createOrder } from "../src/tools/create-order";
+import { TABLES, describeTables } from "../src/tools/describe-schema";
+import { salesSummary } from "../src/tools/get-sales-summary";
+import { listOrders } from "../src/tools/list-orders";
+import { ownerQuery } from "./helpers";
+
+/**
+ * The query check: does each tool's OWN SQL keep to one company, without help from row-level security?
+ *
+ * The data matrix can't answer that. Row-level security hides other companies' rows from the Worker's
+ * role, so a tool query that forgot `WHERE org_id = $1` still looks right there (planted bug 3 in
+ * NOTES.md). This file runs every tool's query function as the OWNER role, which has BYPASSRLS on Neon,
+ * on this run's temporary branch only. Here the SQL's own org_id filter is the only thing keeping
+ * company B out, so a query that lost it shows B's rows, or totals that include B, and fails.
+ *
+ * Both layers must hold: the query filters by company AND the database refuses to show anything else.
+ */
+const A = `query-check-a-${Date.now()}`;
+const B = `query-check-b-${Date.now()}`;
+const B_PRODUCT = "Query Check Saffron (B only)";
+
+/** A Db backed by the owner connection, in one transaction that is always rolled back. */
+async function asOwnerDb<T>(work: (db: Db) => Promise<T>): Promise<T> {
+  const client = new Client({
+    connectionString: env.TEST_OWNER_DATABASE_URL,
+    types: {
+      getTypeParser: ((oid: number, format?: "text" | "binary") =>
+        oid === 1082 ? (value: string) => value : pgTypes.getTypeParser(oid, format)) as typeof pgTypes.getTypeParser,
+    },
+  });
+  client.on("error", () => {});
+  await client.connect();
+  try {
+    await client.query("BEGIN");
+    // No set_config here, on purpose: nothing but the query's own WHERE clause picks the company.
+    const [bypass] = (await client.query<{ rolbypassrls: boolean }>("SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user")).rows;
+    if (!bypass?.rolbypassrls) throw new Error("the query check needs a role that bypasses row-level security");
+    return await work({
+      query: async <Row extends QueryResultRow>(text: string, values: unknown[] = []) => (await client.query<Row>(text, values)).rows,
+    });
+  } finally {
+    await client.query("ROLLBACK").catch(() => {});
+    await client.end();
+  }
+}
+
+const hasB = (value: unknown) => JSON.stringify(value).includes(B_PRODUCT);
+
+beforeAll(async () => {
+  const client = new Client({ connectionString: env.TEST_OWNER_DATABASE_URL });
+  client.on("error", () => {});
+  await client.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT * FROM staging.copy_demo_company($1)", [A]);
+    await client.query("SELECT * FROM staging.copy_demo_company($1)", [B]);
+    await client.query(
+      `INSERT INTO public.products (org_id, name, category_id, list_price)
+       SELECT $1, $2, min(category_id), 99999 FROM public.categories WHERE org_id = $1`,
+      [B, B_PRODUCT],
+    );
+    await client.query(
+      `INSERT INTO public.order_items (org_id, order_id, product_id, quantity, unit_price)
+       SELECT $1, max(o.order_id), max(p.product_id), 100, 99999 FROM public.orders o, public.products p
+        WHERE o.org_id = $1 AND p.org_id = $1 AND p.name = $2`,
+      [B, B_PRODUCT],
+    );
+    await client.query("COMMIT");
+  } finally {
+    await client.end();
+  }
+}, 60_000);
+
+describe("query check: each tool's SQL filters by company on its own (run as a role that bypasses RLS)", () => {
+  it("describe_schema counts only A's rows", async () => {
+    const tables = await asOwnerDb((db) => describeTables(db, A, [...TABLES]));
+    for (const table of tables) {
+      const [own] = await ownerQuery<{ n: number }>(`SELECT count(*)::int AS n FROM public.${table.name} WHERE org_id = $1`, [A]);
+      expect(table.rowsInYourCompany, table.name).toBe(own?.n);
+    }
+  });
+
+  it.each(QUESTION_NAMES)("answer_business_question %s reads only A's rows", async (question) => {
+    const { rows } = await asOwnerDb((db) => answerQuestion(db, A, { question, limit: 50 }));
+    expect(hasB(rows)).toBe(false);
+    if (question === "order_summary") expect(rows[0]).toMatchObject({ orders: 150, revenue: "1730910.00" });
+  });
+
+  it.each(COMPARISON_LIST)("compare_designs %s reads only A's rows", async (comparison) => {
+    const { result } = await asOwnerDb((db) => compareDesigns(db, A, comparison));
+    expect(hasB(result)).toBe(false);
+    if (comparison === "total_revenue") expect(JSON.stringify(result.normalized.rows)).toContain("1730910.00");
+  });
+
+  it("list_orders counts and pages only A's orders", async () => {
+    const result = await asOwnerDb((db) => listOrders(db, A, { page_size: 50 }));
+    expect(result.total_matching).toBe(150);
+    expect(hasB(result)).toBe(false);
+  });
+
+  it("get_sales_summary totals only A's orders", async () => {
+    for (const by of ["month", "product", "customer"] as const) {
+      const result = await asOwnerDb((db) => salesSummary(db, A, { by, limit: 50 }));
+      expect(result.totals.orders, by).toBe(150);
+      expect(hasB(result), by).toBe(false);
+    }
+  });
+
+  it("create_order looks up and writes only in A", async () => {
+    await expect(
+      asOwnerDb((db) => createOrder(db, A, { customer_email: "orders@lahore-traders.example", items: [{ product: B_PRODUCT, quantity: 1 }] })),
+    ).rejects.toBeInstanceOf(OrderRejected);
+    const order = await asOwnerDb((db) =>
+      createOrder(db, A, { customer_email: "orders@lahore-traders.example", items: [{ product: "Basmati Rice 5kg", quantity: 1 }] }),
+    );
+    // The next number is A's highest plus one: B's numbers (the same demo numbers) don't count.
+    const [last] = await ownerQuery<{ n: number }>(
+      "SELECT max(substring(order_ref FROM '^SO-([0-9]+)$')::int) AS n FROM public.orders WHERE org_id = $1",
+      [A],
+    );
+    expect(order.order_ref).toBe(`SO-${(last?.n ?? 0) + 1}`);
+  });
+});

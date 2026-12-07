@@ -1,0 +1,144 @@
+import { env } from "cloudflare:workers";
+import type { JWTPayload } from "jose";
+import { Client, type QueryResultRow, types as pgTypes } from "pg";
+import { serveMcp } from "../src/index";
+
+// The 2026-07-28 spec has no handshake: every request carries its protocol version and the client's
+// capabilities in params._meta, and the routing headers must match the body.
+export const PROTOCOL_VERSION = "2026-07-28";
+export const ORIGIN = "http://localhost:8787";
+
+function envelope() {
+  return {
+    "io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
+    "io.modelcontextprotocol/clientCapabilities": {},
+    "io.modelcontextprotocol/clientInfo": { name: "vitest", version: "0.0.0" },
+  };
+}
+
+/** One MCP request. Mcp-Name mirrors params.name (tools/call, prompts/get) or params.uri (resources/read). */
+export function mcpRequest(id: number, method: string, params: Record<string, unknown>, extraHeaders: Record<string, string> = {}): Request {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json, text/event-stream",
+    // The handler rejects requests without an allowed Host (DNS-rebinding protection).
+    Host: "localhost:8787",
+    "MCP-Protocol-Version": PROTOCOL_VERSION,
+    "Mcp-Method": method,
+    ...extraHeaders,
+  };
+  const name = typeof params["name"] === "string" ? params["name"] : typeof params["uri"] === "string" ? params["uri"] : undefined;
+  if (name !== undefined) headers["Mcp-Name"] = name;
+  return new Request(`${ORIGIN}/mcp`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ jsonrpc: "2.0", id, method, params: { ...params, _meta: envelope() } }),
+  });
+}
+
+/** A JSON-RPC reply: a result, or an error. */
+export interface Reply {
+  id: number;
+  result?: Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- each test reads its own result shape
+  error?: { code: number; message: string };
+}
+
+/** The handler may answer with plain JSON or as a one-message event stream; read either. */
+export async function readJsonRpc(response: Response): Promise<Reply> {
+  const text = await response.text();
+  if (response.headers.get("Content-Type")?.includes("text/event-stream")) {
+    const data = text
+      .split("\n")
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice("data:".length).trim())
+      .join("");
+    return JSON.parse(data);
+  }
+  return JSON.parse(text);
+}
+
+/** A test user in a test company, created straight in D1 (the full sign-up flow is in auth.test.ts). */
+export interface TestUser {
+  userId: string;
+  orgId: string;
+  /** The claims a verified access token for this user and company would carry. */
+  claims: JWTPayload;
+}
+
+let counter = 0;
+
+/** Adds a user to a company with a role. Pass orgId to join an existing company, or leave it out for a new one. */
+export async function seedUser(role: "admin" | "member", orgId?: string): Promise<TestUser> {
+  counter += 1;
+  const suffix = `${Date.now()}-${counter}`;
+  const userId = `user-${suffix}`;
+  const now = new Date().toISOString();
+  const company = orgId ?? `org-${suffix}`;
+  const statements = [
+    env.AUTH_DB.prepare(
+      `INSERT INTO "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") VALUES (?1, ?2, ?3, 0, ?4, ?4)`,
+    ).bind(userId, `Test ${role} ${counter}`, `${userId}@example.test`, now),
+  ];
+  if (!orgId) {
+    statements.push(
+      env.AUTH_DB.prepare(`INSERT INTO "organization" ("id", "name", "slug", "createdAt") VALUES (?1, ?2, ?3, ?4)`).bind(
+        company,
+        `Company ${counter}`,
+        company,
+        now,
+      ),
+    );
+  }
+  statements.push(
+    env.AUTH_DB.prepare(`INSERT INTO "member" ("id", "organizationId", "userId", "role", "createdAt") VALUES (?1, ?2, ?3, ?4, ?5)`).bind(
+      `member-${suffix}`,
+      company,
+      userId,
+      role,
+      now,
+    ),
+  );
+  await env.AUTH_DB.batch(statements);
+  return { userId, orgId: company, claims: { sub: userId, org_id: company, azp: "test-client", scope: "openid" } };
+}
+
+/**
+ * Sends one MCP request as `user`, as if their token had already been verified. It goes through
+ * serveMcp, so the membership and role are looked up in D1 exactly as in production.
+ */
+export async function rpcAs(user: TestUser, id: number, method: string, params: Record<string, unknown> = {}): Promise<{ status: number; reply: Reply }> {
+  const response = await serveMcp(mcpRequest(id, method, params), user.claims);
+  if (response.status !== 200) return { status: response.status, reply: (await response.json()) as Reply };
+  return { status: 200, reply: await readJsonRpc(response) };
+}
+
+/** Calls a tool as `user` and returns the JSON-RPC result. */
+export async function callToolAs(user: TestUser, id: number, name: string, args: Record<string, unknown> = {}) {
+  const { status, reply } = await rpcAs(user, id, "tools/call", { name, arguments: args });
+  if (status !== 200 || !reply.result) throw new Error(`tools/call ${name} failed: ${status} ${JSON.stringify(reply)}`);
+  return reply.result as { isError?: boolean; content: { type: string; text: string }[]; structuredContent?: any }; // eslint-disable-line @typescript-eslint/no-explicit-any -- each test reads its own shape
+}
+
+/**
+ * Reads as the OWNER role, in a read-only transaction that is always rolled back. For tests about the
+ * schema itself (the 1NF and 2NF lesson tables, the migration log), which the Worker's connector role
+ * may not read. Dates stay text ("2026-07-01"), as the Worker's own connection returns them.
+ */
+export async function ownerQuery<Row extends QueryResultRow>(sql: string, values: unknown[] = []): Promise<Row[]> {
+  const client = new Client({
+    connectionString: env.TEST_OWNER_DATABASE_URL,
+    types: {
+      getTypeParser: ((oid: number, format?: "text" | "binary") =>
+        oid === 1082 ? (value: string) => value : pgTypes.getTypeParser(oid, format)) as typeof pgTypes.getTypeParser,
+    },
+  });
+  client.on("error", () => {});
+  await client.connect();
+  try {
+    await client.query("BEGIN READ ONLY");
+    return (await client.query<Row>(sql, values)).rows;
+  } finally {
+    await client.query("ROLLBACK").catch(() => {});
+    await client.end();
+  }
+}

@@ -1,0 +1,9 @@
+# Copy this file to .dev.vars for `npm run dev`. Never commit .dev.vars.
+# (The tests set their own values in vitest.config.ts.)
+# Local origin: tokens are issued by http://localhost:8787/api/auth, for http://localhost:8787/mcp.
+BETTER_AUTH_URL=http://localhost:8787
+# Generate your own with: openssl rand -base64 32
+BETTER_AUTH_SECRET=replace-with-a-long-random-secret
+# No database address here: everything in this file becomes a variable inside the Worker, and the
+# Worker reaches Neon only through the HYPERDRIVE binding. For `npm run dev`, the binding's local
+# address goes in .env instead (see .env.example).

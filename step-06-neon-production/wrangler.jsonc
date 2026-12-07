@@ -1,0 +1,38 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Each step deploys as its own Worker, so earlier steps stay live while they are graded.
+  "name": "learn-mcp-step-06",
+  "main": "src/index.ts",
+  // Today's date in UTC. No nodejs_compat flag: Node.js compatibility is on by default from 2026-08-04.
+  "compatibility_date": "2026-12-07",
+  // Sign-in data only: users, sessions, companies (organizations), members and roles, OAuth clients,
+  // consents and the JWT signing keys. Business data never goes here.
+  // Created with: npx wrangler d1 create learn-mcp-step-06-auth
+  // The tables come from Better Auth's CLI (migrations/0001_better_auth.sql), applied with:
+  //   npx wrangler d1 migrations apply learn-mcp-step-06-auth --local    (for npm run dev)
+  //   npx wrangler d1 migrations apply learn-mcp-step-06-auth --remote   (for the deployed Worker)
+  "d1_databases": [
+    {
+      "binding": "AUTH_DB",
+      "database_name": "learn-mcp-step-06-auth",
+      "database_id": "4381a915-eb47-4c48-9ceb-8d8875e0241f",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // The business database (Neon), reached only through Hyperdrive, as the stockroom_app role.
+  // The config holds Neon's address and the role's password; the Worker holds neither.
+  // Created with query caching OFF (--caching-disabled), see NOTES.md for why and for the command.
+  // Locally, wrangler dev uses CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE from .env.
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "8583bd2b3a304010a6a328820baed9cf"
+    }
+  ],
+  // The deployed Worker's public origin. Tokens are issued by <this>/api/auth, for <this>/mcp.
+  // For `npm run dev`, .dev.vars overrides it with http://localhost:8787.
+  // BETTER_AUTH_SECRET is NOT here: it is a secret (`wrangler secret put BETTER_AUTH_SECRET`).
+  "vars": {
+    "BETTER_AUTH_URL": "https://learn-mcp-step-06.usama-tts.workers.dev"
+  }
+}
