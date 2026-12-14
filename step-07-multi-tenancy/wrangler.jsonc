@@ -1,0 +1,55 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Each step deploys as its own Worker, so earlier steps stay live while they are graded.
+  "name": "learn-mcp-step-07",
+  "main": "src/index.ts",
+  // Today's date in UTC. No nodejs_compat flag: Node.js compatibility is on by default from 2026-08-04.
+  "compatibility_date": "2026-12-07",
+  // Sign-in data only: users, sessions, companies (organizations), members and roles, OAuth clients,
+  // consents and the JWT signing keys. Business data never goes here.
+  // Created with: npx wrangler d1 create learn-mcp-step-07-auth
+  // The tables come from Better Auth's CLI (migrations/0001_better_auth.sql), applied with:
+  //   npx wrangler d1 migrations apply learn-mcp-step-07-auth --local    (for npm run dev)
+  //   npx wrangler d1 migrations apply learn-mcp-step-07-auth --remote   (for the deployed Worker)
+  "d1_databases": [
+    {
+      "binding": "AUTH_DB",
+      "database_name": "learn-mcp-step-07-auth",
+      "database_id": "a6015499-1876-4210-9a16-c2f4dacaca30",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // The business databases (Neon), reached only through Hyperdrive, as the stockroom_app role.
+  // Each config holds Neon's address and the role's password; the Worker holds neither.
+  // Created with query caching OFF (--caching-disabled), see NOTES.md for why and for the commands.
+  // The tenant router (hyperdriveFor in src/db/client.ts) picks one per request from the company's tier:
+  //   HYPERDRIVE             the shared database (neondb): every shared-tier company, under row-level security
+  //   HYPERDRIVE_ENTERPRISE  a dedicated database (stockroom_enterprise) for one enterprise company
+  // A new dedicated company gets its own database, its own config and a HYPERDRIVE_<NAME> binding here.
+  // Locally, wrangler dev uses CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_<BINDING> from .env.
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "20e80eedf8684d848a462d48264cc75a"
+    },
+    {
+      "binding": "HYPERDRIVE_ENTERPRISE",
+      "id": "e8ce4f466a324ccc96b4ad7d74f26208"
+    }
+  ],
+  // Per-company settings cache (step 7). Keys always start with the company: org:<orgId>:settings,
+  // built by tenantKey() in src/tenant/keys.ts. Neon holds the settings; KV only caches them.
+  // Created with: npx wrangler kv namespace create learn-mcp-step-07-settings
+  "kv_namespaces": [
+    {
+      "binding": "SETTINGS_KV",
+      "id": "cb01cf88a6c24b349d491d8f8c8f94f3"
+    }
+  ],
+  // The deployed Worker's public origin. Tokens are issued by <this>/api/auth, for <this>/mcp.
+  // For `npm run dev`, .dev.vars overrides it with http://localhost:8787.
+  // BETTER_AUTH_SECRET is NOT here: it is a secret (`wrangler secret put BETTER_AUTH_SECRET`).
+  "vars": {
+    "BETTER_AUTH_URL": "https://learn-mcp-step-07.usama-tts.workers.dev"
+  }
+}
