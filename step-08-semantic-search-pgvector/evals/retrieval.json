@@ -1,0 +1,14 @@
+[
+  {"id": "a-regular-discount", "company": "company-a", "question": "How much can I knock off the price for a regular buyer with a big order?", "expect": {"document": "discounts", "line": 4}},
+  {"id": "a-first-time-discount", "company": "company-a", "question": "Can a first-time buyer get a price cut?", "expect": {"document": "discounts", "line": 5}},
+  {"id": "a-opened-sack", "company": "company-a", "question": "A shop opened a sack of rice and now wants to send it back. Is that allowed?", "expect": {"document": "returns", "line": 5}},
+  {"id": "a-money-back", "company": "company-a", "question": "How does a buyer get their money back, and how long does it take?", "expect": {"document": "returns", "line": 7}},
+  {"id": "a-time-to-settle", "company": "company-a", "question": "How long does an approved buyer have to settle a bill?", "expect": {"document": "credit-terms", "line": 5}},
+  {"id": "a-off-topic", "company": "company-a", "question": "How many vacation days does a new employee get?", "expect": "abstain"},
+  {"id": "b-regular-discount", "company": "company-b", "question": "How much can I knock off the price for a regular buyer with a big order?", "expect": {"document": "discounts", "line": 4}},
+  {"id": "b-first-time-discount", "company": "company-b", "question": "Can a first-time buyer get a price cut?", "expect": {"document": "discounts", "line": 5}},
+  {"id": "b-arrived-broken", "company": "company-b", "question": "The boxes arrived broken. What should the shop do?", "expect": {"document": "returns", "line": 6}},
+  {"id": "b-paid-late", "company": "company-b", "question": "Is there a penalty when a customer pays late?", "expect": {"document": "credit-terms", "line": 7}},
+  {"id": "b-needs-po", "company": "company-b", "question": "Do we need a PO before we send goods on account?", "expect": {"document": "credit-terms", "line": 4}},
+  {"id": "b-off-topic", "company": "company-b", "question": "What is the dress code for warehouse staff?", "expect": "abstain"}
+]

@@ -1,0 +1,51 @@
+# Step 8: fails the build when search by meaning gets worse.
+#
+# It needs no secrets, no Cloudflare login and no Neon: the question set runs with the deterministic test
+# embedder against an empty Postgres with pgvector, started for this run only. The run with the real model is
+# `npm run eval:retrieval`, on a developer's computer (its numbers are in the step's NOTES.md).
+#
+# On a fork, GitHub keeps workflows off until you turn them on once, in the fork's Actions tab.
+name: step-08 retrieval
+
+on:
+  push:
+    paths: ["step-08-semantic-search-pgvector/**", ".github/workflows/step-08-retrieval.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  retrieval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: step-08-semantic-search-pgvector
+    services:
+      postgres:
+        # The same Postgres and pgvector versions as Neon.
+        image: pgvector/pgvector:0.8.7-pg18
+        env:
+          POSTGRES_PASSWORD: throwaway-ci-only
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # A database that exists only inside this run, so this is not a secret.
+      DATABASE_URL: postgresql://postgres:throwaway-ci-only@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: step-08-semantic-search-pgvector/package-lock.json
+      - run: npm ci
+      # Plain tsc, with the committed worker-configuration.d.ts. `npm run typecheck` would regenerate that file without
+      # .dev.vars, which isn't in git, and lose the type of BETTER_AUTH_SECRET.
+      - name: Type-check
+        run: npx tsc
+      - name: Apply every migration to an empty database
+        run: node scripts/migrate.ts
+      - name: Question set, with the test embedder
+        run: node scripts/eval-retrieval.ts --test-embedder
